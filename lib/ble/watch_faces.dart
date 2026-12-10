@@ -9,10 +9,10 @@ enum WatchFace {
   digital(0, 'Digital', 'Time, heart rate and steps'),
   minimal(1, 'Minimal', 'Large time and date'),
   orbit(2, 'Orbit', 'Analog hands and date'),
-  split(3, 'Split', 'Seven-segment digital clock'),
-  pulse(4, 'Pulse', 'Large heart-rate reading'),
+  split(3, 'Split', 'Separate hours and minutes'),
+  pulse(4, 'Pulse', 'Heart rate and recent history'),
   stride(5, 'Stride', 'Steps and activity'),
-  vitals(6, 'Vitals', 'Four readings at a glance'),
+  vitals(6, 'Vitals', 'Blood oxygen, heart rate and HRV'),
   meridian(7, 'Meridian', 'Time, date and battery');
 
   const WatchFace(this.id, this.title, this.description);
