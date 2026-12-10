@@ -24,6 +24,7 @@ class _ScrWatchFacesState extends State<ScrWatchFaces> {
   WatchFace _selected = WatchFace.digital;
   WatchFace? _onWatch;
   bool _busy = false;
+  int _selectionRevision = 0;
   String? _message;
 
   @override
@@ -34,6 +35,7 @@ class _ScrWatchFacesState extends State<ScrWatchFaces> {
 
   Future<void> _update({WatchFace? apply}) async {
     if (_busy) return;
+    final selectionRevision = _selectionRevision;
     setState(() {
       _busy = true;
       _message = null;
@@ -71,7 +73,9 @@ class _ScrWatchFacesState extends State<ScrWatchFaces> {
       if (!mounted) return;
       setState(() {
         _onWatch = actual;
-        if (apply == null) _selected = actual;
+        if (apply == null && selectionRevision == _selectionRevision) {
+          _selected = actual;
+        }
         if (apply != null && actual != apply) {
           _message = 'The watch changed faces during setup. Try again.';
         }
@@ -128,7 +132,10 @@ class _ScrWatchFacesState extends State<ScrWatchFaces> {
                     selected: face == _selected,
                     onWatch: face == _onWatch,
                     onTap:
-                        _busy ? null : () => setState(() => _selected = face),
+                        () => setState(() {
+                          _selected = face;
+                          _selectionRevision++;
+                        }),
                   );
                 },
               ),
@@ -144,10 +151,13 @@ class _ScrWatchFacesState extends State<ScrWatchFaces> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (_message != null)
+              if (_busy || _message != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
-                  child: Semantics(liveRegion: true, child: Text(_message!)),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(_busy ? 'Talking to watch…' : _message!),
+                  ),
                 ),
               FilledButton(
                 onPressed:
@@ -155,9 +165,7 @@ class _ScrWatchFacesState extends State<ScrWatchFaces> {
                         ? null
                         : () => _update(apply: _selected),
                 child: Text(
-                  _busy
-                      ? 'Talking to watch…'
-                      : _onWatch == _selected
+                  _onWatch == _selected
                       ? '${_selected.title} is on watch'
                       : 'Apply ${_selected.title}',
                 ),
