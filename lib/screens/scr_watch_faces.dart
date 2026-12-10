@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -246,147 +245,22 @@ class _FacePreview extends StatelessWidget {
   const _FacePreview({required this.face});
 
   final WatchFace face;
-  static const _amber = Color(0xFFF4AA53);
-  static const _pink = Color(0xFFFF8EAB);
-  static const _ice = Color(0xFFA6CBFF);
-  static const _mint = Color(0xFF66DC9D);
-
-  Widget _text(String value, double size, {Color color = Colors.white}) => Text(
-    value,
-    textAlign: TextAlign.center,
-    style: TextStyle(
-      fontFamily: 'Rubik',
-      fontWeight: FontWeight.w500,
-      fontSize: size,
-      height: 1.05,
-      color: color,
-    ),
-  );
-
-  Widget _stack(List<Widget> items) => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      for (int i = 0; i < items.length; i++) ...[
-        if (i > 0) const SizedBox(height: 5),
-        items[i],
-      ],
-    ],
-  );
 
   @override
   Widget build(BuildContext context) {
-    final preview = switch (face) {
-      WatchFace.digital => _stack([
-        _text('THU, DEC 10  ·  74%', 8, color: _ice),
-        _text('10:08', 36),
-        _text('68 BPM  ·  4,862 STEPS', 8, color: _amber),
-      ]),
-      WatchFace.minimal => _stack([
-        _text('10:08', 36),
-        Container(width: 40, height: 1, color: _amber),
-        _text('THU, DEC 10', 8, color: HpiColors.onSurfaceVariant),
-      ]),
-      WatchFace.orbit => const SizedBox.expand(),
-      WatchFace.split => _stack([
-        _text('10', 37),
-        _text('08', 37, color: _amber),
-        _text('THU, DEC 10', 8, color: HpiColors.onSurfaceVariant),
-      ]),
-      WatchFace.pulse => _stack([
-        _text('10:08', 14),
-        _text('HEART RATE', 8),
-        _text('68', 39, color: _pink),
-        _text('BPM', 8),
-      ]),
-      WatchFace.stride => _stack([
-        _text('10:08', 14),
-        _text('STEPS TODAY', 8),
-        _text('4,862', 24, color: _mint),
-        _text('2.2 MI  ·  180 KCAL', 8),
-      ]),
-      WatchFace.vitals => _stack([
-        _text('10:08', 15),
-        _text('68 BPM       98% SpO₂', 10, color: _ice),
-        _text('42 ms HRV     4,862 STEPS', 8, color: _mint),
-      ]),
-      WatchFace.meridian => _stack([
-        _text('THU, DEC 10', 8, color: _ice),
-        _text('10:08', 34),
-        const SizedBox(
-          width: 62,
-          child: LinearProgressIndicator(value: .74, minHeight: 3, color: _ice),
+    return SizedBox.square(
+      dimension: 143,
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          color: Colors.black,
+          shape: BoxShape.circle,
+          border: Border.fromBorderSide(BorderSide(color: Color(0xFF364552))),
         ),
-        _text('74%', 8, color: _ice),
-      ]),
-    };
-    return Container(
-      width: 143,
-      height: 143,
-      decoration: BoxDecoration(
-        color: Colors.black,
-        shape: BoxShape.circle,
-        border: Border.all(color: const Color(0xFF364552), width: 3),
-      ),
-      child: Center(
-        child: CustomPaint(
-          painter:
-              face == WatchFace.orbit || face == WatchFace.digital
-                  ? _DialPainter(analog: face == WatchFace.orbit)
-                  : null,
-          child: SizedBox(
-            width: 131,
-            height: 131,
-            child: Center(child: preview),
-          ),
+        child: Image.asset(
+          'assets/watch_faces/${face.name}.png',
+          excludeFromSemantics: true,
         ),
       ),
     );
   }
-}
-
-class _DialPainter extends CustomPainter {
-  const _DialPainter({required this.analog});
-
-  final bool analog;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final radius = size.shortestSide * .46;
-    Offset point(double turn, double distance) {
-      final angle = turn * math.pi * 2;
-      return center + Offset(math.sin(angle), -math.cos(angle)) * distance;
-    }
-
-    final tick = Paint()..strokeCap = StrokeCap.round;
-    final count = analog ? 12 : 60;
-    for (int i = 0; i < count; i++) {
-      final major = i % (analog ? 3 : 5) == 0;
-      tick
-        ..color =
-            analog
-                ? (major ? const Color(0xFFBBC9D0) : const Color(0xFF596973))
-                : (major ? const Color(0xFF825927) : const Color(0xFF3B2E1F))
-        ..strokeWidth = major ? 2 : 1;
-      canvas.drawLine(
-        point(i / count, radius * (major ? .88 : .95)),
-        point(i / count, radius),
-        tick,
-      );
-    }
-    if (analog) {
-      tick
-        ..color = Colors.white
-        ..strokeWidth = 4;
-      canvas.drawLine(center, point((10 + 8 / 60) / 12, radius * .50), tick);
-      tick
-        ..color = _FacePreview._amber
-        ..strokeWidth = 2.5;
-      canvas.drawLine(center, point(8 / 60, radius * .76), tick);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _DialPainter oldDelegate) =>
-      oldDelegate.analog != analog;
 }

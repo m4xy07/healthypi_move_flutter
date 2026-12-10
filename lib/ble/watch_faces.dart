@@ -7,9 +7,9 @@ const watchFaceCharacteristic = 'b13d0032-9418-4f2e-9055-16347895da21';
 
 enum WatchFace {
   digital(0, 'Digital', 'Time, heart rate and steps'),
-  minimal(1, 'Minimal', 'Time and a seconds indicator'),
+  minimal(1, 'Minimal', 'Large time and date'),
   orbit(2, 'Orbit', 'Analog hands and date'),
-  split(3, 'Split', 'Stacked hours and minutes'),
+  split(3, 'Split', 'Seven-segment digital clock'),
   pulse(4, 'Pulse', 'Large heart-rate reading'),
   stride(5, 'Stride', 'Steps and activity'),
   vitals(6, 'Vitals', 'Four readings at a glance'),

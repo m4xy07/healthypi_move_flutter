@@ -67,6 +67,7 @@ flutter:
 
   assets:
     - assets/
+    - assets/watch_faces/
 
   # Bundled OFL variable TTFs (not google_fonts — this is a BLE app used offline).
   fonts:
