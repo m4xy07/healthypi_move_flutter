@@ -39,6 +39,9 @@ class _ScrHomeState extends State<ScrHome> {
   final _repo = HealthRepository();
   HomeDashboard? _dash;
   BloodPressureView? _bp;
+  bool _paired = false;
+  bool _loadFailed = false;
+  int _loadRevision = 0;
   _Layout _layout = _Layout.list;
   String _selectedMetric = hPi4Global.PREFIX_HR; // tablet right-pane selection
 
@@ -82,15 +85,29 @@ class _ScrHomeState extends State<ScrHome> {
   }
 
   Future<void> _load() async {
-    final dash = await _repo.loadHome();
-    if (mounted) setState(() => _dash = dash);
-    final bp = await _repo.loadBloodPressure();
-    if (mounted) setState(() => _bp = bp);
+    final revision = ++_loadRevision;
+    try {
+      final (dash, paired) =
+          await (_repo.loadHome(), DeviceManager.isDevicePaired()).wait;
+      if (!mounted || revision != _loadRevision) return;
+      setState(() {
+        _dash = dash;
+        _paired = paired;
+        _loadFailed = false;
+      });
+      final bp = await _repo.loadBloodPressure();
+      if (mounted && revision == _loadRevision) setState(() => _bp = bp);
+    } catch (_) {
+      if (mounted && revision == _loadRevision && _dash == null) {
+        setState(() => _loadFailed = true);
+      }
+    }
   }
 
   Future<void> _sync() async {
     if (_syncing) return;
     final device = await DeviceManager.getPairedDevice();
+    if (!mounted || _syncing) return;
     if (device == null) {
       _snack('No device paired. Pair a device first.', HpiColors.error);
       return;
@@ -205,6 +222,17 @@ class _ScrHomeState extends State<ScrHome> {
   @override
   Widget build(BuildContext context) {
     if (_dash == null) {
+      if (_loadFailed) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Could not load health history'),
+              TextButton(onPressed: _load, child: const Text('Try again')),
+            ],
+          ),
+        );
+      }
       return const Center(
           child: CircularProgressIndicator(color: HpiColors.hr));
     }
@@ -224,12 +252,12 @@ class _ScrHomeState extends State<ScrHome> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
           _header(),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
+          _watchStatus(),
+          const SizedBox(height: 12),
           _heroHrCard(),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           if (_layout == _Layout.list) _signalListCard() else _metricGrid(),
-          const SizedBox(height: 12),
-          _footer(),
         ],
       ),
     );
@@ -248,6 +276,8 @@ class _ScrHomeState extends State<ScrHome> {
             children: [
               _header(),
               const SizedBox(height: 14),
+              _watchStatus(),
+              const SizedBox(height: 12),
               _heroHrCard(),
               const SizedBox(height: 12),
               _signalListCard(),
@@ -271,9 +301,6 @@ class _ScrHomeState extends State<ScrHome> {
 
   Widget _header() {
     final now = DateTime.now();
-    final greeting = now.hour < 12
-        ? 'Good morning'
-        : (now.hour < 17 ? 'Good afternoon' : 'Good evening');
     final date = '${_weekday(now.weekday)}, ${_month(now.month)} ${now.day}';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -282,10 +309,9 @@ class _ScrHomeState extends State<ScrHome> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(greeting,
-                  style: HpiText.screenTitle.copyWith(fontSize: 19)),
-              const SizedBox(height: 2),
               Text(date, style: HpiText.body.copyWith(fontSize: 12)),
+              const SizedBox(height: 2),
+              Text('Today', style: HpiText.screenTitle.copyWith(fontSize: 31)),
             ],
           ),
         ),
@@ -674,36 +700,31 @@ class _ScrHomeState extends State<ScrHome> {
     }
   }
 
-  // --- Footer -----------------------------------------------------------
-
-  Widget _footer() {
+  Widget _watchStatus() {
     final sync = _dash!.lastSync;
-    final label = sync == null ? 'Never synced' : 'Synced ${_relativeTime(sync)}';
+    final label = !_paired
+        ? 'Pair your watch to sync readings'
+        : sync == null
+            ? 'Ready for your first sync'
+            : 'Last synced ${_relativeTime(sync)}';
     // While syncing, show what it's actually doing (and where it's up to) rather
     // than a bare percentage — a long history drain otherwise looks frozen.
     final status = _syncMessage.isNotEmpty
         ? '${(_syncProgress * 100).round()}% · $_syncMessage'
         : 'Syncing… ${(_syncProgress * 100).round()}%';
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+    return HpiCard(
       child: Row(
         children: [
-          const Icon(Symbols.watch, size: 15, color: HpiColors.muted),
-          const SizedBox(width: 6),
-          Expanded(
-              child: Text(_syncing ? status : label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: HpiText.supporting)),
-          GestureDetector(
-            // A big backlog can't drain in one pass, so the sync must always be
-            // interruptible — everything already stored is kept.
-            onTap: _syncing
-                ? () => HealthyStoreSyncManager.instance.cancel()
-                : _sync,
-            child: Text(_syncing ? 'Stop' : 'Sync now',
-                style: HpiText.cardTitle
-                    .copyWith(color: HpiColors.hr, fontSize: 12)),
+          const HpiIconSquare(icon: Symbols.watch, color: HpiColors.spo2),
+          const SizedBox(width: 10),
+          Expanded(child: Text(_syncing ? status : label, style: HpiText.body)),
+          TextButton(
+            onPressed: !_paired
+                ? () => Navigator.of(context).pushNamed('/scan')
+                : _syncing
+                    ? () => HealthyStoreSyncManager.instance.cancel()
+                    : _sync,
+            child: Text(!_paired ? 'Pair' : _syncing ? 'Stop' : 'Sync'),
           ),
         ],
       ),

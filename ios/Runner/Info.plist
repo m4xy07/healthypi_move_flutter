@@ -33,11 +33,7 @@
 	<key>MinimumOSVersion</key>
 	<string>13.1</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>HealthyPi Move App need the Bluetooth permission to scan for and connect to Move devices</string>
-	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>HealthyPi Move needs the Location Permission to scan and connect to nearby HealthyPi Move devices</string>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>HealthyPi Move needs the Location Permission to scan and connect to nearby HealthyPi Move devices</string>
+	<string>Connect to your HealthyPi Move watch to sync readings, view live signals, and change the watch face.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

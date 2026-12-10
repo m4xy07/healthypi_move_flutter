@@ -18,6 +18,7 @@ import '../utils/healthy_store_sync_manager.dart';
 import 'scr_dfu_new.dart';
 import 'scr_recordings.dart';
 import 'scr_settings_new.dart';
+import 'scr_watch_faces.dart';
 
 /// Device page (handoff 1h). Reads the paired device, live connection status,
 /// and last-sync state; wires Sync now, Firmware update, and Unpair to the
@@ -156,6 +157,7 @@ class _ScrDeviceNewState extends State<ScrDeviceNew> {
     );
     if (ok != true) return;
     await DeviceManager.unpairDevice();
+    await _cm.disconnect();
     // Push, don't `pushNamedAndRemoveUntil(…, (r) => false)`: wiping the stack
     // left the scan screen as the *only* route, so its back arrow was dead and
     // pairing again popped the Navigator empty (blank screen, restart-only).
@@ -179,6 +181,8 @@ class _ScrDeviceNewState extends State<ScrDeviceNew> {
               _noDevice()
             else ...[
               _heroCard(device),
+              const SizedBox(height: 12),
+              _facesCard(device),
               const SizedBox(height: 12),
               _syncCard(),
               const SizedBox(height: 12),
@@ -229,7 +233,14 @@ class _ScrDeviceNewState extends State<ScrDeviceNew> {
   }
 
   Widget _heroCard(DeviceInfo device) {
-    final connected = _cm.isConnected;
+    final link = _cm.deviceId == device.macAddress ? _cm.state : LinkState.disconnected;
+    final status = switch (link) {
+      LinkState.connected => 'Connected',
+      LinkState.connecting => 'Connecting…',
+      LinkState.disconnecting => 'Disconnecting…',
+      LinkState.disconnected => 'Disconnected',
+      LinkState.error => 'Connection failed',
+    };
     final battery = device.batteryLevel;
     return HpiCard(
       child: Column(
@@ -255,8 +266,8 @@ class _ScrDeviceNewState extends State<ScrDeviceNew> {
                     Text(device.displayName, style: HpiText.cardTitle.copyWith(fontSize: 16)),
                     const SizedBox(height: 6),
                     HpiPill(
-                      label: connected ? 'CONNECTED' : 'NOT CONNECTED',
-                      color: connected ? HpiColors.steps : HpiColors.muted,
+                      label: status,
+                      color: link == LinkState.connected ? HpiColors.steps : HpiColors.onSurfaceVariant,
                     ),
                   ],
                 ),
@@ -264,15 +275,29 @@ class _ScrDeviceNewState extends State<ScrDeviceNew> {
             ],
           ),
           const SizedBox(height: 12),
-          Text(
-            'FW ${device.firmwareVersion ?? "—"} · ${device.macAddress}',
-            style: HpiText.mono.copyWith(fontSize: 10.5),
-          ),
+          if (device.firmwareVersion case final version?)
+            Text('Firmware $version', style: HpiText.supporting),
           if (battery != null) ...[
             const SizedBox(height: 12),
             _bar('Battery', battery / 100.0, HpiColors.spo2,
                 Symbols.battery_5_bar, '$battery%'),
           ],
+          if (link == LinkState.disconnected || link == LinkState.error)
+            TextButton.icon(
+              icon: const Icon(Symbols.bluetooth, size: 17),
+              label: const Text('Connect'),
+              onPressed: () async {
+                try {
+                  await _cm.connect(device.macAddress, name: device.displayName);
+                } catch (_) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Keep the watch nearby and try again.')),
+                    );
+                  }
+                }
+              },
+            ),
         ],
       ),
     );
@@ -387,6 +412,17 @@ class _ScrDeviceNewState extends State<ScrDeviceNew> {
       ),
     ]);
   }
+
+  Widget _facesCard(DeviceInfo device) => HpiGroupedCard(rows: [
+        HpiListRow(
+          icon: Symbols.watch,
+          iconColor: HpiColors.spo2,
+          title: 'Watch faces',
+          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => ScrWatchFaces(device: device),
+          )),
+        ),
+      ]);
 
   /// The firmware row's second line. Falls back to the stored version when we
   /// have no verdict — an unknown state must read exactly as it did before the

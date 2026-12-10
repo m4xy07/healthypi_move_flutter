@@ -100,7 +100,7 @@ class _ScrMainShellState extends State<ScrMainShell> {
     final tabs = [
       const ScrHome(),
       const ScrTrendsHub(),
-      const ScrLive(),
+      ScrLive(active: _index == 2),
       const ScrDeviceNew(),
     ];
     return HpiAdaptiveScaffold(
@@ -108,7 +108,13 @@ class _ScrMainShellState extends State<ScrMainShell> {
       selectedIndex: _index,
       onDestinationSelected: (i) => setState(() => _index = i),
       railLeading: _RailAvatar(onTap: _openSettings),
-      body: IndexedStack(index: _index, children: tabs),
+      body: IndexedStack(
+        index: _index,
+        children: [
+          for (var i = 0; i < tabs.length; i++)
+            TickerMode(enabled: i == _index, child: tabs[i]),
+        ],
+      ),
     );
   }
 }

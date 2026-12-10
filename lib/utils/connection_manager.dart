@@ -56,6 +56,9 @@ class ConnectionManager extends ChangeNotifier {
   String? _error;
   bool _intentional = false;
   StreamSubscription<bool>? _connSub;
+  Future<void>? _connecting;
+  Future<void>? _disconnecting;
+  Set<String> _serviceUuids = const {};
 
   /// Non-null while some flow holds the SMP wire. See [acquireSmp].
   String? _smpOwner;
@@ -68,6 +71,7 @@ class ConnectionManager extends ChangeNotifier {
   LinkState get state => _state;
   String? get error => _error;
   bool get isConnected => _state == LinkState.connected;
+  Set<String> get serviceUuids => _serviceUuids;
 
   // --- Streaming arbitration ------------------------------------------------
 
@@ -147,20 +151,35 @@ class ConnectionManager extends ChangeNotifier {
   /// Connect the streaming link to [deviceId] (the paired MAC / platform id).
   /// Idempotent when already connected to the same device.
   Future<void> connect(String deviceId, {String? name}) async {
-    if (_state == LinkState.connected && _deviceId == deviceId) return;
+    final disconnecting = _disconnecting;
+    if (disconnecting != null) await disconnecting;
+    final current = _connecting;
+    if (current != null) {
+      if (_deviceId == deviceId) return current;
+      throw StateError('Another watch is connecting.');
+    }
+    if (isConnected) {
+      if (_deviceId == deviceId) return;
+      await disconnect();
+      return connect(deviceId, name: name);
+    }
     _deviceId = deviceId;
     _deviceName = name;
     _error = null;
     _intentional = false;
+    final attempt = Future<void>.microtask(() => _connect(deviceId));
+    _connecting = attempt;
+    try {
+      await attempt;
+    } finally {
+      if (identical(_connecting, attempt)) _connecting = null;
+    }
+  }
+
+  Future<void> _connect(String deviceId) async {
     _setState(LinkState.connecting);
     try {
-      // Scan-assisted connect: on iOS a stored deviceId must be (re)discovered
-      // before connect resolves it.
       await _ble.connectResolved(deviceId);
-      // REQUIRED before any subscribe/write: CoreBluetooth (and Android GATT)
-      // only expose characteristics after service discovery. Without this,
-      // connect succeeds but notify/write silently fail.
-      await _ble.discoverServices(deviceId);
       await _connSub?.cancel();
       _connSub = _ble.connectionStream(deviceId).listen((connected) {
         if (!connected && !_intentional && _state == LinkState.connected) {
@@ -169,24 +188,52 @@ class ConnectionManager extends ChangeNotifier {
           _forceReleaseSmp();
           // Notify subscriptions died with the link.
           _streaming = false;
+          _serviceUuids = const {};
           _setState(LinkState.disconnected);
         }
       });
+      final services = await _ble.discoverServiceUuids(deviceId);
+      if (_intentional) throw StateError('Connection cancelled.');
+      if (!await _ble.isConnected(deviceId)) {
+        throw StateError('The watch disconnected during setup.');
+      }
+      if (_intentional) throw StateError('Connection cancelled.');
+      _serviceUuids = Set.unmodifiable(services.map((uuid) => uuid.toLowerCase()));
       _setState(LinkState.connected);
     } catch (e) {
-      _error = e.toString();
-      _setState(LinkState.error);
+      if (!_intentional) {
+        _error = e.toString();
+        _setState(LinkState.error);
+      }
       rethrow;
     }
   }
 
   Future<void> disconnect() async {
+    final current = _disconnecting;
+    if (current != null) return current;
     _intentional = true;
+    final attempt = Future<void>.microtask(_disconnect);
+    _disconnecting = attempt;
+    try {
+      await attempt;
+    } finally {
+      if (identical(_disconnecting, attempt)) _disconnecting = null;
+    }
+  }
+
+  Future<void> _disconnect() async {
     _setState(LinkState.disconnecting);
+    try {
+      await _connecting;
+    } catch (_) {
+      // A pending connect was already marked cancelled.
+    }
     await _connSub?.cancel();
     _connSub = null;
     _forceReleaseSmp();
     _streaming = false;
+    _serviceUuids = const {};
     final id = _deviceId;
     if (id != null) {
       try {

@@ -26,7 +26,9 @@ import '../utils/device_manager.dart';
 /// timebase (4b). Stat values that need derivation the app doesn't do yet
 /// (RR interval, leads-on) are shown as "—" rather than invented.
 class ScrLive extends StatefulWidget {
-  const ScrLive({super.key});
+  const ScrLive({this.active = true, super.key});
+
+  final bool active;
 
   @override
   State<ScrLive> createState() => _ScrLiveState();
@@ -95,7 +97,7 @@ extension on LiveSignal {
   }
 }
 
-class _ScrLiveState extends State<ScrLive> {
+class _ScrLiveState extends State<ScrLive> with WidgetsBindingObserver {
   final _cm = ConnectionManager.instance;
 
   DeviceInfo? _device;
@@ -116,63 +118,96 @@ class _ScrLiveState extends State<ScrLive> {
 
   /// Drives the "waiting for data" hint without rebuilding on every packet.
   Timer? _idleTicker;
+  bool _foreground = true;
+  bool _closed = false;
+  bool _linkDropped = false;
+  Future<void> _radioQueue = Future.value();
+
+  bool get _watching => !_closed && widget.active && _foreground;
+  bool get _canStream =>
+      _watching && _cm.isConnected && !_cm.isSmpBusy &&
+      _cm.deviceId == _device?.macAddress;
 
   @override
   void initState() {
     super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
     _cm.addListener(_onLink);
-    // Kept alive in the shell's IndexedStack — re-resolve when pairing changes.
     DeviceManager.pairingRevision.addListener(_init);
-    // Cheap repaint so "waiting for the watch" appears without coupling the
-    // hint to packet arrival (which by definition isn't happening).
-    _idleTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _cm.isConnected) setState(() {});
-    });
+    _updateTicker();
     _init();
   }
 
   @override
+  void didUpdateWidget(covariant ScrLive oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) {
+      _updateTicker();
+      _reconcile();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _updateTicker();
+    _reconcile();
+  }
+
+  void _updateTicker() {
+    _idleTicker?.cancel();
+    _idleTicker = _watching ? Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_canStream && mounted) setState(() {});
+    }) : null;
+  }
+
+  @override
   void dispose() {
+    _closed = true;
+    WidgetsBinding.instance.removeObserver(this);
     _cm.removeListener(_onLink);
     DeviceManager.pairingRevision.removeListener(_init);
     _idleTicker?.cancel();
-    for (final s in _subs.values) {
-      s.cancel();
-    }
-    for (final b in _buffers.values) {
-      b.dispose();
-    }
-    _subs.clear();
-    _publishStreaming();
-    // Leave the link itself alone — ConnectionManager owns it and other flows
-    // (sync, DFU) may still need it.
-    unawaited(_unsubscribeAll());
+    _reconcile();
     super.dispose();
   }
 
-  /// Tell [ConnectionManager] whether the streaming half of the radio is in
-  /// use, so an automatic sync doesn't start SMP traffic underneath a live
-  /// chart. Derived from the subscription set rather than toggled per call, so
-  /// a double unsubscribe can't leave it stuck on.
   void _publishStreaming() => _cm.setStreaming(_subs.isNotEmpty);
 
   void _onLink() {
     if (!mounted) return;
-    setState(() {});
-    if (_cm.isConnected) {
-      // The link just came up. This used to only ever *tear down* on
-      // disconnect, never start on connect — so opening Live before the link
-      // settled, or any reconnect, left the default signal (ECG) permanently
-      // unsubscribed while the header still read CONNECTED.
-      _startAll();
-    } else {
-      for (final s in _subs.values) {
-        s.cancel();
+    if (!_cm.isConnected) _linkDropped = true;
+    if (_watching) setState(() {});
+    _reconcile();
+  }
+
+  void _reconcile({LiveSignal? restart}) {
+    _radioQueue = _radioQueue.then((_) async {
+      final linkDropped = _linkDropped;
+      _linkDropped = false;
+      final desired = _canStream
+          ? <LiveSignal>{_primary, if (_secondary case final signal?) signal}
+          : <LiveSignal>{};
+      for (final signal in _subs.keys.toList()) {
+        if (linkDropped || !desired.contains(signal) || signal == restart) {
+          await _stop(signal, disableOnWatch: !linkDropped);
+        }
       }
-      _subs.clear();
-      _lastSample.clear();
-      _publishStreaming();
-    }
+      if (_closed) {
+        for (final buffer in _buffers.values) {
+          buffer.dispose();
+        }
+        _buffers.clear();
+        return;
+      }
+      if (_canStream) {
+        for (final signal in desired) {
+          if (signal == _primary || signal == _secondary) _start(signal);
+        }
+      }
+    });
   }
 
   Future<void> _init() async {
@@ -182,7 +217,7 @@ class _ScrLiveState extends State<ScrLive> {
       _device = device;
       _resolving = false;
     });
-    if (device != null && _cm.isConnected) _startAll();
+    _reconcile();
   }
 
   Future<void> _connect() async {
@@ -194,7 +229,7 @@ class _ScrLiveState extends State<ScrLive> {
     });
     try {
       await _cm.connect(device.macAddress, name: device.displayName);
-      _startAll();
+      _reconcile();
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {
@@ -202,14 +237,8 @@ class _ScrLiveState extends State<ScrLive> {
     }
   }
 
-  void _startAll() {
-    _start(_primary);
-    final s = _secondary;
-    if (s != null) _start(s);
-  }
-
   void _start(LiveSignal signal) {
-    if (!_cm.isConnected || _subs.containsKey(signal)) return;
+    if (!_canStream || _subs.containsKey(signal)) return;
     final buffer = _buffers.putIfAbsent(signal, () => SweepBuffer());
     try {
       _subs[signal] = _cm
@@ -219,7 +248,7 @@ class _ScrLiveState extends State<ScrLive> {
         // A failed notify-enable was previously swallowed into a debugPrint,
         // leaving a connected-looking screen that could never receive a byte.
         onSubscribeError: (e) {
-          if (mounted) {
+          if (mounted && _watching && _subs.containsKey(signal)) {
             setState(() => _error = 'Could not start ${signal.label}: $e');
           }
         },
@@ -252,59 +281,29 @@ class _ScrLiveState extends State<ScrLive> {
         DateTime.now().difference(last) > const Duration(seconds: 3);
   }
 
-  Future<void> _stop(LiveSignal signal) async {
+  Future<void> _stop(LiveSignal signal, {required bool disableOnWatch}) async {
     await _subs.remove(signal)?.cancel();
-    _publishStreaming();
     _lastSample.remove(signal);
     _buffers[signal]?.clear();
-    if (_cm.isConnected) {
-      await _cm
-          .unsubscribe(signal.service, signal.characteristic)
-          .catchError((_) {});
+    if (disableOnWatch && _cm.isConnected && _cm.deviceId == _device?.macAddress) {
+      await _cm.unsubscribe(signal.service, signal.characteristic).catchError((_) {});
     }
+    _publishStreaming();
   }
 
-  Future<void> _unsubscribeAll() async {
-    for (final signal in _buffers.keys.toList()) {
-      if (_cm.isConnected) {
-        await _cm
-            .unsubscribe(signal.service, signal.characteristic)
-            .catchError((_) {});
-      }
-    }
-  }
-
-  Future<void> _selectPrimary(LiveSignal signal) async {
-    if (signal == _primary) {
-      // Re-tapping the active chip re-arms it. This used to return early, which
-      // made the *default* signal (ECG) the one you could never restart by
-      // tapping: if its initial subscribe was missed you had to switch to
-      // another signal and back. That is exactly the "worked on the second try"
-      // report.
-      setState(() => _error = null);
-      await _stop(signal);
-      _start(signal);
-      return;
-    }
-    final old = _primary;
+  void _selectPrimary(LiveSignal signal) {
+    final restart = signal == _primary ? signal : null;
     setState(() {
       _primary = signal;
+      if (_secondary == signal) _secondary = null;
       _error = null;
     });
-    await _stop(old);
-    _start(signal);
+    _reconcile(restart: restart);
   }
 
-  Future<void> _toggleSecondary(LiveSignal signal) async {
-    if (_secondary == signal) {
-      setState(() => _secondary = null);
-      await _stop(signal);
-    } else {
-      final old = _secondary;
-      setState(() => _secondary = signal);
-      if (old != null) await _stop(old);
-      _start(signal);
-    }
+  void _toggleSecondary(LiveSignal signal) {
+    setState(() => _secondary = _secondary == signal ? null : signal);
+    _reconcile();
   }
 
   @override

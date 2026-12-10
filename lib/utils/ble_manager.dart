@@ -107,23 +107,23 @@ class BleManager {
           {Duration timeout = const Duration(seconds: 15)}) =>
       UniversalBle.connect(deviceId, timeout: timeout);
 
-  /// Connect to a device by id, **scanning to (re)discover it first**.
-  ///
-  /// On iOS, `UniversalBle.connect(id)` fails with `deviceNotFound` for a stored
-  /// id the plugin hasn't seen this session (its `retrievePeripherals` fallback
-  /// is unreliable). A brief scan puts the peripheral in the plugin's cache so
-  /// the connect resolves — this is how the app reconnects to a *paired* device
-  /// (Live View, sync, DFU, records) without the user re-scanning. If the scan
-  /// doesn't surface it (device off/not advertising) we still attempt a direct
-  /// connect as a last resort.
+  /// Reuse the peripheral the platform already knows, with a discovery scan
+  /// for an ID the platform could not resolve after app restart.
   Future<void> connectResolved(
     String deviceId, {
     Duration timeout = const Duration(seconds: 15),
     Duration scanTimeout = const Duration(seconds: 8),
   }) async {
-    if (await isConnected(deviceId)) return;
-    await _discoverById(deviceId, scanTimeout);
-    await UniversalBle.connect(deviceId, timeout: timeout);
+    try {
+      if (await isConnected(deviceId)) return;
+      await connect(deviceId, timeout: timeout);
+    } on UniversalBleException catch (error) {
+      if (error.code != UniversalBleErrorCode.deviceNotFound ||
+          !await _discoverById(deviceId, scanTimeout)) {
+        rethrow;
+      }
+      await connect(deviceId, timeout: timeout);
+    }
   }
 
   /// Scan until [deviceId] appears (so universal_ble caches the peripheral),
